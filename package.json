@@ -60,7 +60,7 @@
     "url": "https://github.com/kim40404/agentwall/issues"
   },
   "devDependencies": {
-    "@types/node": "^18.19.80",
+    "@types/node": "^26.6.12",
     "typescript": "^5.8.3"
   }
 }
