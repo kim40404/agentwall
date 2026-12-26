@@ -1,0 +1,45 @@
+name: Bug report
+description: Report a problem with agentwall scanning, blocking or configuration.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. Please remove secrets, tokens and private file paths from commands and logs before submitting.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the behaviour you saw and the behaviour you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Share the smallest command, skill or MCP configuration that triggers the problem.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: agentwall version or commit
+      placeholder: "For example, 0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include your operating system, Node.js version and the coding agent you used.
+      placeholder: "For example, Ubuntu 24.04, Node.js 22, Claude Code"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output
+      description: Paste the agentwall verdict or error output, with sensitive values removed.
+      render: shell
