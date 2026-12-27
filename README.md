@@ -671,3 +671,6 @@ The `agentwall` MCP server is listed on [Glama](https://glama.ai/mcp/servers/kim
 ## License
 
 [MIT](./LICENSE) © Kimsang Silalahi
+
+If you are evaluating agentwall for the first time, run the demo and scan commands before installing the hooks. This lets you see the kinds of tool calls it blocks and audit your current skills and MCP configuration first. When reporting a false positive, include the command shape and rule name, but remove secrets, tokens, and private file paths.
+
