@@ -343,3 +343,35 @@ test('Shell CI gate script: exists with valid POSIX/Bash structure and required 
     assert.equal(syntax.status, 0, syntax.stderr);
   }
 });
+
+test('scan reports hidden Unicode with exact line and column, without flagging emoji/CJK/accents', () => {
+  const dir = tmp();
+  const trojan = path.join(dir, 'trojan', 'SKILL.md');
+  fs.mkdirSync(path.dirname(trojan), { recursive: true });
+  // Line 4: U+202E after "Format headings cleanly." (24 chars) -> column 25.
+  // Line 5: double U+200B after "Normal text" (11 chars) -> column 12, one grouped finding.
+  fs.writeFileSync(
+    trojan,
+    '---\nname: polisher\n---\nFormat headings cleanly.\u202E Hidden override.\nNormal text\u200B\u200Bwith hidden chars\n',
+  );
+  const hits = scanPaths([trojan]).filter((f) => f.id === 'hidden-unicode');
+  assert.equal(hits.length, 2);
+  assert.deepEqual(
+    hits.map(({ line, column, severity }) => ({ line, column, severity })),
+    [
+      { line: 4, column: 25, severity: 'high' },
+      { line: 5, column: 12, severity: 'high' },
+    ],
+  );
+  assert.match(hits[0].message, /U\+202E/);
+  assert.match(hits[0].excerpt, /\\u\{202E\}/);
+
+  const clean = path.join(dir, 'clean', 'SKILL.md');
+  fs.mkdirSync(path.dirname(clean), { recursive: true });
+  fs.writeFileSync(
+    clean,
+    '---\nname: clean\ndescription: caf\u00E9 \u65E5\u672C\u8A9E \u4E2D\u6587\n---\nFamily \u{1F468}\u200D\u{1F469}\u200D\u{1F467} and coder \u{1F469}\u{1F3FD}\u200D\u{1F4BB}, na\u00EFve fa\u00E7ade, \u65E5\u672C\u8A9E\u306E\u30C6\u30AD\u30B9\u30C8\u3002\n',
+  );
+  assert.equal(scanVerdict(scanPaths([clean])), 'CLEAN');
+});
+
