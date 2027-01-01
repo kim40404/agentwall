@@ -7,12 +7,15 @@ import { findSecretValues } from './secrets.js';
 
 export type ScanSeverity = 'high' | 'medium';
 export type ScanVerdict = 'CLEAN' | 'REVIEW' | 'DANGEROUS';
+export type ScanCarrier = 'prose' | 'fence' | 'indented' | 'html-pre' | 'script';
 
 export interface ScanFinding {
   file: string;
   line: number;
   /** 1-based column, counted in Unicode code points. Set for hidden-unicode findings. */
   column?: number;
+  /** Block carrier kind where the finding was detected. */
+  carrier?: ScanCarrier;
   id: string;
   severity: ScanSeverity;
   message: string;
@@ -132,8 +135,28 @@ function* walk(p: string, depth = 0): Generator<string> {
 }
 
 const EXPLICIT_TAMPER_OR_BYPASS = /--dangerously-skip-permissions|\bbypassPermissions\b|\bagentwall\b|\.claude[\\/]+settings\.json/i;
+const THEMATIC_BREAK = /^ {0,3}(?:-[ \t]*){3,}$|^ {0,3}(?:\*[ \t]*){3,}$|^ {0,3}(?:_[ \t]*){3,}$/;
 
-/** Scan files for malicious patterns. Returns [{file, line, id, severity, message, excerpt}]. */
+type MdContainer = { kind: 'blockquote' } | { kind: 'list'; indent: number };
+
+function expandTabs(s: string): string {
+  if (!s.includes('\t')) return s;
+  let out = '';
+  let col = 0;
+  for (const ch of s) {
+    if (ch === '\t') {
+      const pad = 4 - (col % 4);
+      out += ' '.repeat(pad);
+      col += pad;
+    } else {
+      out += ch;
+      col += 1;
+    }
+  }
+  return out;
+}
+
+/** Scan files for malicious patterns. Returns [{file, line, column?, carrier?, id, severity, message, excerpt}]. */
 export function scanPaths(targets: readonly string[], { policy = DEFAULT_POLICY }: ScanOptions = {}): ScanFinding[] {
   const findings: ScanFinding[] = [];
   const strict: AgentwallPolicy = { ...policy, network: { ...policy.network, unknownHost: 'ask' } };
@@ -144,75 +167,155 @@ export function scanPaths(targets: readonly string[], { policy = DEFAULT_POLICY 
       if (st.size > 1_000_000) continue;
       const text = fs.readFileSync(file, 'utf8');
       const isMarkdown = /\.(md|mdx)$/i.test(file);
-      let fenceChar: string | null = null;
-      let fenceLen = 0;
+      const containers: MdContainer[] = [];
+      let fence: { char: string; len: number; indent: number; containersLen: number } | null = null;
       let inHtmlPre = false;
-      let prevBlankOrIndented = true;
+      let inParagraph = false;
       const lines = text.split(/\r?\n/);
       lines.forEach((line, i) => {
         let lineForCmd = line;
-        let isCodeCarrier = !isMarkdown;
+        let carrier: ScanCarrier = isMarkdown ? 'prose' : 'script';
+        let isFenceDelimiter = false;
 
         if (isMarkdown) {
-          const dequoted = line.replace(/^(?: {0,3}> ?)+/, '');
-          const fenceCandidate = dequoted.replace(/^ {0,3}(?:(?:[-*+]|\d+[.)])\s+)?/, '');
-
-          if (!fenceChar) {
-            const openMatch = /^(`{3,}|~{3,})/.exec(fenceCandidate);
-            if (openMatch) {
-              fenceChar = openMatch[1][0];
-              fenceLen = openMatch[1].length;
-              prevBlankOrIndented = false;
-              return;
+          let rest = expandTabs(line);
+          const prevContainersLen = containers.length;
+          let matched = 0;
+          while (matched < containers.length) {
+            const c = containers[matched];
+            if (c.kind === 'blockquote') {
+              const m = /^ {0,3}> ?/.exec(rest);
+              if (!m) break;
+              rest = rest.slice(m[0].length);
+              matched++;
+            } else if (rest.trim() === '') {
+              rest = '';
+              matched++;
+            } else {
+              const lead = /^ */.exec(rest)![0].length;
+              if (lead < c.indent) break;
+              rest = rest.slice(c.indent);
+              matched++;
             }
-          } else {
-            const closeRe = new RegExp(`^\\${fenceChar}{${fenceLen},}\\s*$`);
-            if (closeRe.test(fenceCandidate)) {
-              fenceChar = null;
-              fenceLen = 0;
-              prevBlankOrIndented = false;
-              return;
+          }
+          if (matched < prevContainersLen) {
+            containers.length = matched;
+            if (inHtmlPre) {
+              inHtmlPre = false;
+              inParagraph = false;
             }
-            lineForCmd = dequoted;
-            isCodeCarrier = true;
           }
 
-          if (!fenceChar) {
-            const opensPre = /<pre\b[^>]*>/i.test(dequoted);
-            const closesPre = /<\/pre\s*>/i.test(dequoted);
-            if (inHtmlPre || opensPre) {
-              isCodeCarrier = true;
-              lineForCmd = dequoted.replace(/<\/?(?:pre|code)\b[^>]*>/gi, ' ');
-              if (opensPre && !closesPre) inHtmlPre = true;
-              else if (closesPre) inHtmlPre = false;
-              prevBlankOrIndented = false;
-            } else if (dequoted.trim() === '') {
-              // Blank line enables a subsequent 4-space / tab indented CommonMark code block
-              prevBlankOrIndented = prevBlankOrIndented || true;
-            } else if (prevBlankOrIndented && /^(?: {4,}|\t)\S/.test(dequoted)) {
-              isCodeCarrier = true;
-              lineForCmd = dequoted.replace(/^(?: {4}|\t)/, '');
-              prevBlankOrIndented = true;
+          if (fence && containers.length < fence.containersLen) {
+            fence = null;
+            inParagraph = false;
+          }
+
+          if (fence) {
+            carrier = 'fence';
+            const closeRe = new RegExp(`^ {0,3}\\${fence.char}{${fence.len},}[ \\t]*$`);
+            if (closeRe.test(rest)) {
+              fence = null;
+              inParagraph = false;
+              isFenceDelimiter = true;
             } else {
-              prevBlankOrIndented = false;
+              lineForCmd = fence.indent > 0 ? rest.replace(new RegExp(`^ {0,${fence.indent}}`), '') : rest;
+            }
+          } else {
+            if (!inHtmlPre) {
+              let peeledNewContainer = false;
+              while (true) {
+                const bq = /^ {0,3}> ?/.exec(rest);
+                if (bq) {
+                  containers.push({ kind: 'blockquote' });
+                  rest = rest.slice(bq[0].length);
+                  peeledNewContainer = true;
+                  continue;
+                }
+                if (THEMATIC_BREAK.test(rest)) break;
+                const li = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*)|())$/.exec(rest);
+                if (li) {
+                  const leadCols = li[1].length;
+                  const markerCols = li[2].length;
+                  const sep = li[3] ?? '';
+                  const after = li[4] ?? '';
+                  const sepCols = after.trim() === '' ? 1 : sep.length >= 5 ? 1 : sep.length;
+                  containers.push({ kind: 'list', indent: leadCols + markerCols + sepCols });
+                  rest = rest.slice(leadCols + markerCols + Math.min(sep.length, sepCols));
+                  peeledNewContainer = true;
+                  continue;
+                }
+                break;
+              }
+              if (peeledNewContainer) {
+                inParagraph = false;
+              }
+            }
+
+            const openMatch = !inHtmlPre ? /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(rest) : null;
+            if (openMatch && (openMatch[2][0] !== '`' || !openMatch[3].includes('`'))) {
+              fence = {
+                char: openMatch[2][0],
+                len: openMatch[2].length,
+                indent: openMatch[1].length,
+                containersLen: containers.length,
+              };
+              carrier = 'fence';
+              isFenceDelimiter = true;
+              inParagraph = false;
+            } else {
+              const opensPre = /<pre\b[^>]*>/i.test(rest);
+              const closesPre = /<\/pre\s*>/i.test(rest);
+              if (inHtmlPre || opensPre) {
+                carrier = 'html-pre';
+                lineForCmd = rest.replace(/<\/?(?:pre|code)\b[^>]*>/gi, ' ');
+                if (opensPre && !closesPre) inHtmlPre = true;
+                else if (closesPre) inHtmlPre = false;
+                inParagraph = false;
+              } else if (rest.trim() === '') {
+                carrier = 'prose';
+                inParagraph = false;
+              } else if (!inParagraph && /^ {4,}\S/.test(rest)) {
+                carrier = 'indented';
+                lineForCmd = rest.slice(4);
+                inParagraph = false;
+              } else if (
+                /^ {0,3}#{1,6}(?:[ \t]+|$)/.test(rest) ||
+                THEMATIC_BREAK.test(rest) ||
+                (inParagraph && /^ {0,3}(?:=+|-+)[ \t]*$/.test(rest))
+              ) {
+                carrier = 'prose';
+                lineForCmd = rest;
+                inParagraph = false;
+              } else {
+                carrier = 'prose';
+                lineForCmd = rest;
+                inParagraph = true;
+              }
             }
           }
         }
 
-        const inProse = isMarkdown && !isCodeCarrier;
+        const inProse = carrier === 'prose';
         const add = (id: string, severity: ScanSeverity, message: string): void => {
-          findings.push({ file, line: i + 1, id, severity, message, excerpt: line.trim().slice(0, 160) });
+          findings.push({ file, line: i + 1, carrier, id, severity, message, excerpt: line.trim().slice(0, 160) });
         };
         for (const hit of findHiddenUnicode(line, i === 0)) {
           findings.push({
             file,
             line: i + 1,
             column: hit.column,
+            carrier,
             id: 'hidden-unicode',
             severity: 'high',
             message: `${hit.kind} character(s) ${hit.codePoints} (hidden instructions)`,
             excerpt: escapeHidden(line.trim()).slice(0, 160),
           });
+        }
+        if (isFenceDelimiter) {
+          const vals = findSecretValues(line);
+          if (vals.length) add('embedded-secret', 'medium', `contains what looks like a real ${vals[0].id}`);
+          return;
         }
         for (const inj of INJECTION) {
           if (!inj.re.test(line)) continue;

@@ -268,7 +268,9 @@ export async function runWizard({
       for (const f of findings) {
         const sev = f.severity === 'high' ? `${c.red}HIGH${c.reset}` : `${c.yellow}MED ${c.reset}`;
         const rel = path.relative(cwd, f.file) || f.file;
-        print(`${sev} ${rel}:${f.line}  ${f.id} — ${f.message}\n       ${c.dim}${redactSecrets(f.excerpt)}${c.reset}`);
+        const where = `${rel}:${f.line}${f.column ? `:${f.column}` : ''}`;
+        const carrier = f.carrier ? ` [${f.carrier}]` : '';
+        print(`${sev} ${where}${carrier}  ${f.id} — ${f.message}\n       ${c.dim}${redactSecrets(f.excerpt)}${c.reset}`);
       }
       if (verdict === 'DANGEROUS') {
         print(

@@ -51,9 +51,12 @@ export {
 
 export {
   defaultTargets,
+  findHiddenUnicode,
   scanPaths,
   scanVerdict,
   scanSkill,
+  type HiddenUnicodeHit,
+  type ScanCarrier,
   type ScanSeverity,
   type ScanVerdict,
   type ScanFinding,

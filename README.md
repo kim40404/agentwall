@@ -16,7 +16,7 @@ Third-party skills, slash commands, and MCP servers execute with *your* OS user,
 ![Python Guard](https://img.shields.io/badge/Python%20Guard-3.9%2B-3776AB?logo=python&logoColor=white)
 ![Runtime Dependencies](https://img.shields.io/badge/runtime%20dependencies-0-brightgreen)
 ![Node](https://img.shields.io/badge/node-%3E%3D18.17-339933?logo=node.js&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-109%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-112%20passing-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
 **[⚡ Live Cloud Skill Scanner](https://kimsang-agent-suite.vercel.app/#live-auditor)** · **[🔌 1-Click Zero-Install HTTP MCP](https://kimsang-agent-suite.vercel.app/#mcp-quickstart)** · **[📊 25-Skill Security Benchmark](https://github.com/kim40404/claude-skills-security-audit)** · **[📦 Enterprise CI Pack ($19)](https://ko-fi.com/s/82815aa626)** · **[🚀 48h Engineering Sprints](https://kimsang-agent-suite.vercel.app/#pro-checkout)**
@@ -623,7 +623,7 @@ Any `HIGH`-severity finding (credential exfiltration, hidden Unicode instruction
 | **In-process `evaluateToolCall()`** | **0.03 – 0.50 ms** | Pure compiled ESM regex + path/URL evaluation; zero network I/O, zero AST parser boot cost. |
 | **CLI Hook Roundtrip (`agentwall hook`)** | **~53 ms median** | End-to-end Node process spawn + `stdin` JSON parse + policy load + `stdout` decision (target `< 80 ms`; measured with global install). |
 | **MCP Proxy Frame Overhead** | **< 1 ms / frame** | Streaming line-delimited JSON-RPC inspection over `stdin`/`stdout` pipes. |
-| **Full 104-Test Suite (incl. live MCP, Wizard & Python guard)** | **~2.5 s** | Runs across Ubuntu, macOS, and Windows on Node 18, 20, and 22. |
+| **Full 112-Test Suite (incl. live MCP, Wizard & Python guard)** | **~3.3 s** | Runs across Ubuntu, macOS, and Windows on Node 18, 20, and 22. |
 | **Runtime Dependencies / Unpacked Footprint** | **0 deps / ~170 kB** | Zero third-party supply-chain surface inside the firewall itself. |
 
 ---
@@ -643,7 +643,7 @@ Any `HIGH`-severity finding (credential exfiltration, hidden Unicode instruction
 ```bash
 npm install                                   # install TypeScript + @types/node (devDependencies only)
 npm run typecheck                             # strict tsc --noEmit verification
-npm test                                      # build dist/ + run all 104 unit, CLI, scanner, MCP, wizard, and Python tests
+npm test                                      # build dist/ + run all 112 unit, CLI, scanner, MCP, wizard, and Python tests
 npm run demo                                  # run the simulated malicious skill attack trace
 python python/agentwall_guard.py --self-test  # run standalone Python 3.9+ runtime guard self-tests
 ```
