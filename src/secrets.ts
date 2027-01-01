@@ -26,6 +26,9 @@ export const SECRET_VALUE_PATTERNS: readonly SecretPattern[] = [
   { id: 'private-key', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY( BLOCK)?-----/ },
   { id: 'npm-token', re: /\bnpm_[A-Za-z0-9]{36}\b/ },
   { id: 'huggingface-token', re: /\bhf_[A-Za-z0-9]{34,}\b/ },
+  { id: 'azure-storage-key', re: /\bAccountKey\s*=\s*["\x27]?[A-Za-z0-9+\/]{43,}={0,2}/i },
+  { id: 'databricks-token', re: /\bdapi[a-f0-9]{32}\b/ },
+  { id: 'cloudflare-key', re: /\b(?:cf(?:ut|at|k)_[A-Za-z0-9_-]{40,}|(?:CLOUDFLARE|CF)_API_(?:TOKEN|KEY)\s*[:=]\s*["\x27]?[A-Za-z0-9_-]{37,})/i },
   { id: 'jwt', re: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
   { id: 'generic-assignment', re: /\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password)\b["']?\s*[:=]\s*["']?(?!\$\{?|<|your|xxx|changeme|example|process\.env|os\.environ)[A-Za-z0-9/+_.\-]{16,}/i },
 ];

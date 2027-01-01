@@ -1,3 +1,4 @@
+import { findSecretValues, redactAll } from '../dist/secrets.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -342,4 +343,40 @@ test('Shell CI gate script: exists with valid POSIX/Bash structure and required 
     const syntax = spawnSync('bash', ['-n', scriptPath], { encoding: 'utf8' });
     assert.equal(syntax.status, 0, syntax.stderr);
   }
+});
+
+test('Cloud credential detection and redaction agree across the SDK and Python guard', (t) => {
+  const hash = 'Ab9+/x'.repeat(14) + 'AA==';
+  const pat = 'dapi' + 'abcdef01'.repeat(4);
+  const legacy = 'Z_-9'.repeat(10);
+  const cases = [
+    ['DefaultEndpointsProtocol=https;AccountKey=' + hash + ';EndpointSuffix=example.invalid', 'azure-storage-key'],
+    [pat, 'databricks-token'],
+    ...['cfat_', 'cfut_', 'cfk_'].map(prefix => [prefix + legacy + 'abc123', 'cloudflare-key']),
+    ['CLOUDFLARE_API_TOKEN=' + legacy, 'cloudflare-key'],
+    ['CF_API_KEY="' + 'a'.repeat(37) + '"', 'cloudflare-key'],
+    [hash], [legacy], ['checksum=' + hash], ['AccountKey=example'], [pat + 'a'], [pat.slice(1)],
+    ['cfut_short'], ['CLOUDFLARE_API_TOKEN=${TOKEN}'],
+  ];
+  const expected = cases.map(([text, id]) => {
+    const ids = findSecretValues(text).map(hit => hit.id);
+    assert.deepEqual(ids, id ? [id] : []);
+    const output = redactAll(text);
+    if (id) {
+      assert.match(output, /\[REDACTED /);
+      assert.ok(!output.includes(hash) && !output.includes(legacy) && !output.includes(pat));
+    } else assert.equal(output, text);
+    return [ids, output];
+  });
+  const py = findWorkingPython();
+  if (!py) return t.diagnostic('Python unavailable; checked SDK only');
+  const result = spawnSync(py, ['-B', '-c', [
+    'import json, sys',
+    'from agentwall_guard import SECRET_VALUE_PATTERNS, redact_secrets',
+    'print(json.dumps([[[k for k, p in SECRET_VALUE_PATTERNS if p.search(s)], redact_secrets(s)] for s in json.load(sys.stdin)]))',
+  ].join('\n')], {
+    cwd: path.join(ROOT, 'python'), encoding: 'utf8', input: JSON.stringify(cases.map(([text]) => text)),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), expected);
 });

@@ -40,6 +40,9 @@ SECRET_VALUE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private-key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY(?: BLOCK)?-----")),
     ("npm-token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
     ("huggingface-token", re.compile(r"\bhf_[A-Za-z0-9]{34,}\b")),
+    ("azure-storage-key", re.compile(r'\bAccountKey\s*=\s*["\x27]?[A-Za-z0-9+/]{43,}={0,2}', re.ASCII | re.IGNORECASE)),
+    ("databricks-token", re.compile(r'\bdapi[a-f0-9]{32}\b', re.ASCII)),
+    ("cloudflare-key", re.compile(r'\b(?:cf(?:ut|at|k)_[A-Za-z0-9_-]{40,}|(?:CLOUDFLARE|CF)_API_(?:TOKEN|KEY)\s*[:=]\s*["\x27]?[A-Za-z0-9_-]{37,})', re.ASCII | re.IGNORECASE)),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}")),
     ("generic-assignment", re.compile(
         r"(?i)\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|password)"
