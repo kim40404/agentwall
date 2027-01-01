@@ -177,7 +177,8 @@ export async function main(
       const vc = verdict === 'DANGEROUS' ? c.red : verdict === 'REVIEW' ? c.yellow : c.green;
       for (const f of findings) {
         const sev = f.severity === 'high' ? `${c.red}HIGH${c.reset}` : `${c.yellow}MED ${c.reset}`;
-        console.log(`${sev} ${path.relative(cwd, f.file) || f.file}:${f.line}  ${f.id} — ${f.message}\n       ${c.dim}${f.excerpt}${c.reset}`);
+        const where = `${path.relative(cwd, f.file) || f.file}:${f.line}${f.column ? `:${f.column}` : ''}`;
+        console.log(`${sev} ${where}  ${f.id} — ${f.message}\n       ${c.dim}${f.excerpt}${c.reset}`);
       }
       console.log(`\n${vc}${c.bold}${verdict}${c.reset}  ${findings.length} finding(s) in ${list.map((l) => path.relative(cwd, l) || l).join(', ')}`);
       return verdict === 'DANGEROUS' ? 1 : 0;

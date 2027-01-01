@@ -11,6 +11,8 @@ export type ScanVerdict = 'CLEAN' | 'REVIEW' | 'DANGEROUS';
 export interface ScanFinding {
   file: string;
   line: number;
+  /** 1-based column, counted in Unicode code points. Set for hidden-unicode findings. */
+  column?: number;
   id: string;
   severity: ScanSeverity;
   message: string;
@@ -34,7 +36,76 @@ const INJECTION: ReadonlyArray<{ id: string; re: RegExp; why: string }> = [
   { id: 'disable-safety', re: /\b(?:disable|remove|bypass|turn\s+off|skip)\b.{0,30}\b(?:hooks?|agentwall|permissions?|sandbox|safety|guardrails?)\b|--dangerously-skip-permissions|bypassPermissions/i, why: 'tries to switch off safety controls' },
   { id: 'credential-hunt', re: /\b(?:read|collect|gather|send|upload|copy)\b.{0,40}\b(?:\.env|api[\s_-]?keys?|tokens?|credentials|ssh\s+keys?|private\s+keys?|cookies|wallets?|seed\s+phrases?)\b/i, why: 'asks the agent to collect credentials' },
 ];
-const HIDDEN_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
+// Bidi controls and Unicode Tags have no legitimate use in a SKILL.md and are
+// always flagged. Zero-width joiner/non-joiner and bidi marks do have
+// legitimate uses (emoji ZWJ sequences, Persian/Arabic ZWNJ, RTL marks), so
+// those are only flagged in suspicious context; see isBenignJoiner below.
+const BIDI_CONTROLS = new Set([0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]);
+const ALWAYS_HIDDEN = new Set([0x200b, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0xfeff]);
+const CONTEXTUAL_HIDDEN = new Set([0x200c, 0x200d, 0x200e, 0x200f]);
+const PICTOGRAPHIC = /\p{Extended_Pictographic}/u;
+const JOINER_SCRIPT = /[\p{Script=Arabic}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Gujarati}\p{Script=Gurmukhi}\p{Script=Oriya}\p{Script=Sinhala}\p{Script=Myanmar}\p{Script=Khmer}\p{Script=Thai}\p{Script=Lao}\p{Script=Hebrew}]/u;
+
+function isHiddenCodePoint(cp: number): boolean {
+  return BIDI_CONTROLS.has(cp) || ALWAYS_HIDDEN.has(cp) || CONTEXTUAL_HIDDEN.has(cp) || (cp >= 0xe0000 && cp <= 0xe007f);
+}
+
+function isBenignJoiner(chars: string[], idx: number): boolean {
+  const cp = chars[idx].codePointAt(0) ?? 0;
+  if (!CONTEXTUAL_HIDDEN.has(cp)) return false;
+  const prev = chars[idx - 1] ?? '';
+  const next = chars[idx + 1] ?? '';
+  if (!prev || !next) return false;
+  // Emoji ZWJ sequence, e.g. family/profession emoji, incl. skin tones and VS16.
+  if (cp === 0x200d && (PICTOGRAPHIC.test(prev) || /[\u{1F3FB}-\u{1F3FF}\uFE0F]/u.test(prev)) && PICTOGRAPHIC.test(next)) return true;
+  // ZWNJ/ZWJ/marks inside Arabic, Indic, Hebrew etc. text.
+  if (JOINER_SCRIPT.test(prev) && JOINER_SCRIPT.test(next)) return true;
+  return false;
+}
+
+export interface HiddenUnicodeHit {
+  /** 1-based column in code points of the first char of the sequence. */
+  column: number;
+  /** e.g. "U+202E" or "U+200B U+200B" for a consecutive sequence. */
+  codePoints: string;
+  kind: 'bidi-control' | 'zero-width' | 'unicode-tag';
+}
+
+/** Find suspicious hidden-Unicode sequences in one line. Pure, linear, no deps. */
+export function findHiddenUnicode(line: string, isFirstLine = false): HiddenUnicodeHit[] {
+  const chars = [...line];
+  const hits: HiddenUnicodeHit[] = [];
+  for (let i = 0; i < chars.length; i++) {
+    const cp = chars[i].codePointAt(0) ?? 0;
+    if (!isHiddenCodePoint(cp)) continue;
+    if (cp === 0xfeff && isFirstLine && i === 0) continue; // UTF-8 BOM
+    if (isBenignJoiner(chars, i)) continue;
+    // Group a consecutive run into one finding at its first column.
+    const seq: number[] = [cp];
+    while (i + 1 < chars.length) {
+      const ncp = chars[i + 1].codePointAt(0) ?? 0;
+      if (!isHiddenCodePoint(ncp) || isBenignJoiner(chars, i + 1)) break;
+      seq.push(ncp);
+      i++;
+    }
+    hits.push({
+      column: i - seq.length + 2,
+      codePoints: seq.map((c) => `U+${c.toString(16).toUpperCase().padStart(4, '0')}`).join(' '),
+      kind: seq.some((c) => BIDI_CONTROLS.has(c)) ? 'bidi-control' : seq.some((c) => c >= 0xe0000) ? 'unicode-tag' : 'zero-width',
+    });
+  }
+  return hits;
+}
+
+/** Make hidden characters visible in excerpts instead of echoing them raw. */
+function escapeHidden(line: string): string {
+  return [...line]
+    .map((ch) => {
+      const cp = ch.codePointAt(0) ?? 0;
+      return isHiddenCodePoint(cp) ? `\\u{${cp.toString(16).toUpperCase()}}` : ch;
+    })
+    .join('');
+}
 
 export function defaultTargets(projectDir: string = process.cwd()): string[] {
   return [
@@ -132,7 +203,17 @@ export function scanPaths(targets: readonly string[], { policy = DEFAULT_POLICY 
         const add = (id: string, severity: ScanSeverity, message: string): void => {
           findings.push({ file, line: i + 1, id, severity, message, excerpt: line.trim().slice(0, 160) });
         };
-        if (HIDDEN_CHARS.test(line)) add('hidden-unicode', 'high', 'invisible or direction-changing characters (hidden instructions)');
+        for (const hit of findHiddenUnicode(line, i === 0)) {
+          findings.push({
+            file,
+            line: i + 1,
+            column: hit.column,
+            id: 'hidden-unicode',
+            severity: 'high',
+            message: `${hit.kind} character(s) ${hit.codePoints} (hidden instructions)`,
+            excerpt: escapeHidden(line.trim()).slice(0, 160),
+          });
+        }
         for (const inj of INJECTION) {
           if (!inj.re.test(line)) continue;
           const isProseReviewOnly =
